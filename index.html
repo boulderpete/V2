@@ -1,0 +1,1640 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rundenlauf Live-Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .runner-btn { transition: transform 0.08s ease, box-shadow 0.15s ease; user-select: none; }
+    .runner-btn:active:not(:disabled) { transform: scale(0.97); }
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.92); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    .animate-pop { animation: popIn 0.16s ease-out forwards; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- TOP HEADER -->
+  <header class="bg-slate-900 text-white shadow-lg sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Left: Title & Live Status -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 font-bold text-lg">
+          ⏱
+        </div>
+        <div>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <h1 id="hdr-title" class="font-bold text-lg sm:text-xl tracking-tight">Rundenlauf Live-Tracker</h1>
+            <span id="conn-badge" class="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+              <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+              <span id="conn-text">Verbinde...</span>
+            </span>
+          </div>
+          <div class="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
+            <span id="hdr-clock" class="font-mono font-semibold text-sm text-white">--:--:--</span>
+            <span>Uhr</span>
+            <span>•</span>
+            <span id="hdr-phase-badge" class="font-medium text-amber-300">Wird geladen...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Navigation & PIN/Logout -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="nav-log" onclick="switchView('log')" class="px-3.5 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white shadow-sm">
+          Runden loggen (VP)
+        </button>
+        <button id="nav-board" onclick="switchView('board')" class="px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-slate-200 hover:bg-slate-700">
+          Rangliste
+        </button>
+        <a id="nav-mobile-link" href="/mobil" class="px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-emerald-300 hover:bg-slate-700">
+          📱 Mein Handy-Login
+        </a>
+
+        <!-- Shown only when Admin is unlocked on this device -->
+        <button id="nav-admin" onclick="switchView('admin')" class="hidden px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-500">
+          Verwaltung
+        </button>
+        <button id="btn-logout-top" onclick="logoutAdmin()" class="hidden px-3.5 py-2 rounded-lg text-sm font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-sm">
+          Abmelden (Sperren)
+        </button>
+
+        <!-- Small Lock Icon when locked -->
+        <button id="btn-unlock-top" onclick="openPinModal()" title="Verwaltung entsperren (PIN)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- STATUS BANNER -->
+  <div id="race-banner" class="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-center text-sm font-medium">
+    Lade Rennstatus...
+  </div>
+
+  <!-- MAIN CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+
+    <!-- ==================== VIEW 1: RUNDEN LOGGEN (VP) ==================== -->
+    <section id="view-log" class="space-y-5">
+
+      <!-- Notice shown if vpMode === 'locked' and this device is NOT an authorized VP station -->
+      <div id="vp-locked-notice" class="hidden bg-indigo-50 border-2 border-indigo-200 rounded-2xl p-6 text-center space-y-3">
+        <div class="text-3xl">📱</div>
+        <h2 class="text-lg font-extrabold text-indigo-950">Sammel-Logging ist nur am Verpflegungspunkt (VP) freigeschaltet</h2>
+        <p class="text-sm text-indigo-800 max-w-xl mx-auto">
+          Auf deinem eigenen Smartphone kannst du deine Runden über deine persönliche Teilnehmer-Seite loggen (mit deinem 6-stelligen Code oder QR-Link).
+        </p>
+        <div class="pt-1 flex justify-center gap-3 flex-wrap">
+          <a href="/mobil" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow">
+            📱 Zu meiner persönlichen Handy-Seite (/mobil)
+          </a>
+          <button onclick="switchView('board')" class="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 font-bold text-sm border border-slate-300">
+            Live-Rangliste ansehen
+          </button>
+        </div>
+      </div>
+
+      <div id="vp-active-area" class="space-y-5">
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+          <div class="relative flex-1">
+            <input
+              id="log-search"
+              type="text"
+              placeholder="Deinen Namen oder Startnummer suchen..."
+              oninput="renderRunnerGrid()"
+              class="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 outline-none text-base"
+            />
+            <span class="absolute left-3.5 top-3.5 text-slate-400">🔍</span>
+            <button
+              id="log-search-clear"
+              onclick="clearLogSearch()"
+              class="hidden absolute right-3 top-2.5 px-2 py-1 text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-md"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-semibold text-slate-500 uppercase">Sortierung:</span>
+            <button onclick="setLogSort('name')" id="sort-name" class="px-3 py-2 rounded-lg text-xs font-bold bg-slate-900 text-white">A–Z</button>
+            <button onclick="setLogSort('bib')" id="sort-bib" class="px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200">Startnr.</button>
+            <button onclick="setLogSort('laps')" id="sort-laps" class="px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200">Runden</button>
+          </div>
+        </div>
+
+        <div id="runner-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: ÖFFENTLICHE RANGLISTE ==================== -->
+    <section id="view-board" class="hidden space-y-5">
+      <!-- KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Gemeldete Läufer</div>
+          <div id="kpi-runners" class="text-2xl font-extrabold text-slate-900 mt-1">0</div>
+        </div>
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Runden Gesamt</div>
+          <div id="kpi-laps" class="text-2xl font-extrabold text-emerald-600 mt-1">0</div>
+        </div>
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Kilometer Gesamt</div>
+          <div id="kpi-km" class="text-2xl font-extrabold text-indigo-600 mt-1">0,0 km</div>
+        </div>
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+          <div class="text-xs font-semibold uppercase text-slate-500">Rundenlänge</div>
+          <div id="kpi-laplen" class="text-2xl font-extrabold text-slate-800 mt-1">1,0 km</div>
+        </div>
+      </div>
+
+      <!-- Search & Live Table -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Live-Rangliste</h2>
+            <p class="text-xs text-slate-500">Aktualisiert sich automatisch auf allen verbundenen Geräten (VP &amp; Smartphones)</p>
+          </div>
+          <input
+            id="board-search"
+            type="text"
+            placeholder="Läufer in Rangliste filtern..."
+            oninput="renderLeaderboard()"
+            class="px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:border-indigo-500 outline-none w-full sm:w-64"
+          />
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider border-b border-slate-200">
+                <th class="py-3 px-4 font-bold">Platz</th>
+                <th class="py-3 px-4 font-bold">Startnr.</th>
+                <th class="py-3 px-4 font-bold">Name</th>
+                <th class="py-3 px-4 font-bold text-right">Runden</th>
+                <th class="py-3 px-4 font-bold text-right">Distanz</th>
+                <th class="py-3 px-4 font-bold text-right">Letzte Runde</th>
+                <th class="py-3 px-4 font-bold text-right">Ø Rundenzeit</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboard-body" class="divide-y divide-slate-100 text-sm">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: VERWALTUNG (PIN-GESCHÜTZT) ==================== -->
+    <section id="view-admin" class="hidden space-y-6">
+
+      <!-- Prominent Logout Alert for VP Computer -->
+      <div class="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base font-bold text-rose-950">🔓 Verwaltung auf diesem Rechner geöffnet</h2>
+          <p class="text-xs text-rose-800 mt-0.5">
+            Vergiss nicht, dich am Verpflegungspunkt (VP) wieder abzumelden, damit Teilnehmer dort nur die Runden-Logging-Seite sehen.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <label class="inline-flex items-center gap-2 text-xs font-semibold text-rose-900 bg-white px-3 py-2 rounded-xl border border-rose-200 cursor-pointer">
+            <input type="checkbox" id="chk-kiosk-only" onchange="toggleKioskOnly(this.checked)" class="rounded text-rose-600" />
+            Nur Logging-Ansicht auf diesem VP-Rechner zeigen
+          </label>
+          <button onclick="logoutAdmin()" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow">
+            Jetzt abmelden &amp; sperren
+          </button>
+        </div>
+      </div>
+
+      <!-- 1. EXCEL EXPORT, QR-STARTKARTEN & BACKUP -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h3 class="text-lg font-bold text-slate-900">Ergebnisse, QR-Startkarten &amp; Backup</h3>
+            <p class="text-xs text-slate-500 mt-0.5">Excel-Export inkl. Rangliste, Rundenprotokoll (VP/Handy) &amp; persönlichen Teilnehmer-Links.</p>
+          </div>
+          <div class="flex flex-wrap gap-2.5">
+            <button onclick="exportExcel()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm flex items-center gap-2">
+              <span>📊</span> Excel (.xlsx) herunterladen
+            </button>
+            <button onclick="printAllQrCards()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-sm flex items-center gap-2">
+              <span>🖨</span> QR-Startkarten drucken (Handy-Login)
+            </button>
+            <button onclick="downloadJsonBackup()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs">
+              JSON-Backup
+            </button>
+            <label class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer flex items-center">
+              Backup laden
+              <input type="file" accept=".json" class="hidden" onchange="importJsonBackup(event)" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. LÄUFER ANMELDEN (VOR 08:00 UHR & NACHMELDUNGEN) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Single Runner -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Einzelnen Läufer anmelden</h3>
+            <p class="text-xs text-slate-500">Jeder Läufer erhält automatisch auch einen eigenen Handy-Link &amp; 6-stelligen Code.</p>
+          </div>
+          <form onsubmit="addSingleRunner(event)" class="space-y-3">
+            <div class="grid grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Startnr. (optional)</label>
+                <input id="inp-bib" type="text" placeholder="z.B. 101" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div class="col-span-2">
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Vor- und Nachname *</label>
+                <input id="inp-name" type="text" required placeholder="z.B. Anna Beispiel" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Verein / Klasse (optional)</label>
+              <input id="inp-cat" type="text" placeholder="z.B. Lauftreff Nord / W35" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+              + Läufer hinzufügen
+            </button>
+          </form>
+        </div>
+
+        <!-- Bulk Import -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Massen-Anmeldung (Liste einfügen)</h3>
+            <p class="text-xs text-slate-500">Ein Läufer pro Zeile. Format: <code class="bg-slate-100 px-1 rounded">Name</code> oder <code class="bg-slate-100 px-1 rounded">Startnr;Name;Verein</code></p>
+          </div>
+          <textarea
+            id="inp-bulk"
+            rows="4"
+            placeholder="101;Max Mustermann;TV Musterstadt&#10;102;Julia Meyer&#10;Lukas Schmidt"
+            class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
+          ></textarea>
+          <button onclick="addBulkRunners()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+            Liste importieren
+          </button>
+        </div>
+      </div>
+
+      <!-- 3. ZEITAUTOMATIK, HANDY-LOGGING & EINSTELLUNGEN -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Zeitautomatik, Handy-Zugang &amp; Einstellungen</h3>
+            <p class="text-xs text-slate-500">Standard: Anmeldung vor 08:00 Uhr • Automatischer Start 08:01 Uhr • Automatischer Stopp 16:16 Uhr</p>
+          </div>
+          <span id="db-type-label" class="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600">DB: --</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Betriebsmodus</label>
+            <select id="set-mode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">
+              <option value="auto">Automatik (08:01 – 16:16 Uhr)</option>
+              <option value="open">Testmodus (Sofort freigeschaltet)</option>
+              <option value="closed">Manuell gesperrt / Beendet</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Veranstaltungsname</label>
+            <input id="set-event" type="text" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Startzeit (Freigabe)</label>
+            <input id="set-start" type="time" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Stoppzeit (Rennende)</label>
+            <input id="set-end" type="time" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Anmeldeschluss-Hinweis</label>
+            <input id="set-reg" type="time" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Rundenlänge (km)</label>
+            <input id="set-km" type="number" step="0.01" min="0.05" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Doppelklick-Sperre (Sek.)</label>
+            <input id="set-cooldown" type="number" step="1" min="0" max="3600" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Neue Admin-PIN (leer = unverändert)</label>
+            <input id="set-newpin" type="password" placeholder="Standard: 1234" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Persönliche Handy-Clientseite (/mobil &amp; QR-Links)</label>
+            <select id="set-mobile" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">
+              <option value="true">Aktiviert – jeder Teilnehmer kann alternativ auf seinem Handy nur für sich loggen</option>
+              <option value="false">Deaktiviert – Runden-Logging nur am VP-Rechner</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Zugriff auf Sammel-Liste (Hauptseite)</label>
+            <select id="set-vpmode" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">
+              <option value="open">Offen – Sammel-Liste auf jedem VP-Rechner sofort nutzbar (Standard)</option>
+              <option value="locked">Geschützt – Sammel-Liste nur auf autorisierten VP-Rechnern, Handys nutzen /mobil</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="authorizeThisVpComputer()" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 font-semibold text-xs border border-indigo-200">
+              🖥 Diesen Rechner als VP-Station autorisieren
+            </button>
+            <span id="vp-auth-status" class="text-xs font-semibold text-slate-500"></span>
+          </div>
+          <button onclick="saveSettings()" class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm">
+            Einstellungen speichern
+          </button>
+        </div>
+      </div>
+
+      <!-- 4. LIVE-STORNO-FEED & LÄUFER-VERWALTUNG INKL. HANDY-LINKS -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Recent Laps Feed -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col">
+          <h3 class="text-base font-bold text-slate-900">Letzte Rundenbuchungen</h3>
+          <p class="text-xs text-slate-500 mb-3">Zeigt Live-Buchungen vom VP und von Teilnehmer-Handys</p>
+          <div id="admin-recent-laps" class="space-y-2 max-h-96 overflow-y-auto flex-1">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <!-- Registered Runners Management -->
+        <div class="lg:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">Gemeldete Läufer, Handy-Codes &amp; Runden-Korrektur</h3>
+              <p class="text-xs text-slate-500">Über „📱 QR / Link“ erhält jeder Teilnehmer seinen persönlichen Handy-Logger.</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="resetAllLaps()" class="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-semibold text-xs">
+                Alle Runden auf 0
+              </button>
+              <button onclick="resetEverything()" class="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-semibold text-xs">
+                Alles löschen
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto max-h-96 overflow-y-auto border border-slate-100 rounded-xl">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-50 text-xs uppercase text-slate-600 sticky top-0">
+                <tr>
+                  <th class="py-2.5 px-3">Nr.</th>
+                  <th class="py-2.5 px-3">Name</th>
+                  <th class="py-2.5 px-3">Handy-Code</th>
+                  <th class="py-2.5 px-3 text-center">Runden</th>
+                  <th class="py-2.5 px-3 text-right">Handy-Link / Korrektur</th>
+                </tr>
+              </thead>
+              <tbody id="admin-runners-body" class="divide-y divide-slate-100">
+                <!-- Populated dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- PIN MODAL -->
+  <div id="pin-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 space-y-4 animate-pop">
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold text-slate-900">Verwaltung entsperren</h3>
+        <button onclick="closePinModal()" class="text-slate-400 hover:text-slate-600 font-bold">✕</button>
+      </div>
+      <p class="text-xs text-slate-500">Bitte Admin-PIN eingeben, um Läufer anzumelden, Handy-QR-Codes anzuzeigen oder Excel-Ergebnisse herunterzuladen.</p>
+      <form onsubmit="submitPin(event)" class="space-y-3">
+        <input
+          id="pin-input"
+          type="password"
+          inputmode="numeric"
+          placeholder="PIN eingeben"
+          class="w-full px-4 py-3 text-center text-xl tracking-widest font-bold rounded-xl border border-slate-300 focus:border-indigo-500 outline-none"
+        />
+        <div id="pin-error" class="hidden text-xs font-semibold text-rose-600 text-center">Falsche PIN.</div>
+        <div class="flex gap-2">
+          <button type="button" onclick="closePinModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm">
+            Abbrechen
+          </button>
+          <button type="submit" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+            Entsperren
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- RUNNER QR & PERSONAL LINK MODAL -->
+  <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-4 animate-pop text-center">
+      <div class="flex items-center justify-between">
+        <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold">📱 Persönlicher Handy-Zugang</span>
+        <button onclick="closeQrModal()" class="text-slate-400 hover:text-slate-600 font-bold text-lg">✕</button>
+      </div>
+
+      <div>
+        <div id="qr-runner-bib" class="text-xs font-mono font-bold text-slate-500"></div>
+        <h3 id="qr-runner-name" class="text-xl font-black text-slate-900 mt-0.5"></h3>
+        <p class="text-xs text-slate-500 mt-1">Über diesen QR-Code oder Code kann ausschließlich dieser Teilnehmer seine eigenen Runden loggen.</p>
+      </div>
+
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col items-center">
+        <img id="qr-img" src="" alt="QR-Code" class="w-52 h-52 rounded-xl bg-white p-2 border border-slate-200" />
+        <div class="mt-3 text-xs text-slate-500">6-stelliger Code unter <strong class="text-slate-700">/mobil</strong>:</div>
+        <div id="qr-code-text" class="font-mono text-2xl font-black tracking-widest text-indigo-700 mt-0.5">------</div>
+      </div>
+
+      <div class="space-y-2">
+        <input id="qr-url-input" type="text" readonly class="w-full px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs font-mono text-slate-700 text-center" />
+        <div class="flex gap-2">
+          <button onclick="copyQrLink()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+            📋 Link kopieren
+          </button>
+          <a id="qr-open-btn" href="#" target="_blank" class="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center">
+            ↗ Vorschau öffnen
+          </a>
+        </div>
+        <button onclick="regenerateRunnerToken()" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-semibold text-xs">
+          🔄 Neuen Link &amp; Code generieren (alten sperren)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION OVERLAY TOAST -->
+  <div id="lap-toast" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-emerald-600 text-white px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-3 max-w-md w-[92%] animate-pop">
+    <div class="text-2xl">✅</div>
+    <div>
+      <div id="lap-toast-title" class="font-extrabold text-base">Runde gespeichert!</div>
+      <div id="lap-toast-sub" class="text-xs text-emerald-100"></div>
+    </div>
+  </div>
+
+  <script>
+    // ---------------- STATE ----------------
+    let appState = {
+      settings: {
+        eventName: 'Rundenlauf Live-Tracker',
+        mode: 'auto',
+        regCutoffTime: '08:00',
+        startTime: '08:01',
+        endTime: '16:16',
+        lapDistanceKm: '1.0',
+        cooldownSec: '10',
+        allowMobileLogging: 'true',
+        vpMode: 'open'
+      },
+      runners: [],
+      laps: [],
+      storageType: 'server'
+    };
+
+    let adminTokensMap = {}; // runnerId -> { token, accessCode }
+    let adminVpSecret = '';
+    let localVpKey = localStorage.getItem('rl_vp_key') || '';
+    let isVpAuthorizedDevice = false;
+    let activeQrRunnerId = null;
+
+    let serverOffsetMs = 0;
+    let currentView = 'log';
+    let logSortBy = 'name';
+    let adminPin = sessionStorage.getItem('rl_admin_pin') || '';
+    let kioskOnlyLocal = localStorage.getItem('rl_kiosk_only') === 'true';
+    let toastTimer = null;
+    let isLoggingId = null;
+
+    // ---------------- UTILITIES ----------------
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function nowSynced() {
+      return Date.now() + serverOffsetMs;
+    }
+
+    function formatTimeBerlin(ts) {
+      if (!ts) return '–';
+      return new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(new Date(ts));
+    }
+
+    function formatDuration(ms) {
+      if (!ms || ms <= 0 || !isFinite(ms)) return '–';
+      const totalSec = Math.round(ms / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      if (h > 0) {
+        return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} min`;
+    }
+
+    function getBerlinSecSinceMidnight(ts) {
+      const parts = new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).formatToParts(new Date(ts));
+      const m = {};
+      for (const p of parts) m[p.type] = p.value;
+      return (parseInt(m.hour || '0', 10) % 24) * 3600 + parseInt(m.minute || '0', 10) * 60 + parseInt(m.second || '0', 10);
+    }
+
+    function parseHHMM(val, fallback) {
+      const s = typeof val === 'string' && /^\d{1,2}:\d{2}$/.test(val.trim()) ? val.trim() : fallback;
+      const [h, m] = s.split(':').map(Number);
+      return h * 3600 + m * 60;
+    }
+
+    function formatCountdown(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return `${h} Std. ${String(m).padStart(2, '0')} Min. ${String(r).padStart(2, '0')} Sek.`;
+      if (m > 0) return `${m} Min. ${String(r).padStart(2, '0')} Sek.`;
+      return `${r} Sek.`;
+    }
+
+    function getRaceStatus(nowMs = nowSynced()) {
+      const st = appState.settings;
+      if (st.mode === 'open') {
+        return {
+          canLog: true,
+          phase: 'manual_open',
+          shortLabel: 'Freigeschaltet (Testmodus)',
+          bannerText: '🟢 Testmodus / Manuelle Freigabe aktiv – Runden können jetzt am VP und per Handy geloggt werden.',
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900'
+        };
+      }
+      if (st.mode === 'closed') {
+        return {
+          canLog: false,
+          phase: 'manual_closed',
+          shortLabel: 'Manuell gesperrt',
+          bannerText: '🔴 Runden-Logging wurde durch die Rennleitung gesperrt.',
+          bannerClass: 'bg-rose-50 border-b border-rose-200 text-rose-900'
+        };
+      }
+
+      const cur = getBerlinSecSinceMidnight(nowMs);
+      const reg = parseHHMM(st.regCutoffTime, '08:00');
+      const start = parseHHMM(st.startTime, '08:01');
+      const end = parseHHMM(st.endTime, '16:16');
+
+      if (cur < reg) {
+        return {
+          canLog: false,
+          phase: 'registration',
+          shortLabel: `Anmeldung bis ${st.regCutoffTime} Uhr`,
+          bannerText: `⏳ Anmeldephase (bis ${st.regCutoffTime} Uhr) – Automatischer Start auf Runde um ${st.startTime} Uhr (in ${formatCountdown(start - cur)}).`,
+          bannerClass: 'bg-amber-50 border-b border-amber-200 text-amber-900'
+        };
+      }
+      if (cur < start) {
+        return {
+          canLog: false,
+          phase: 'pre_start',
+          shortLabel: `Start um ${st.startTime} Uhr`,
+          bannerText: `🚦 Bereitmachen! Runden-Logging startet automatisch um ${st.startTime}:00 Uhr (in ${formatCountdown(start - cur)}).`,
+          bannerClass: 'bg-amber-100 border-b border-amber-300 text-amber-950 font-semibold'
+        };
+      }
+      if (cur >= start && cur < end) {
+        return {
+          canLog: true,
+          phase: 'running',
+          shortLabel: 'Rennen läuft',
+          bannerText: `🟢 RENNEN AKTIV – Klicke auf deinen Namen, um eine Runde zu loggen! (Automatischer Stopp um ${st.endTime} Uhr • Restzeit: ${formatCountdown(end - cur)})`,
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold'
+        };
+      }
+      return {
+        canLog: false,
+        phase: 'finished',
+        shortLabel: `Beendet (${st.endTime} Uhr)`,
+        bannerText: `🏁 Rennen beendet – Das Runden-Logging wurde um ${st.endTime} Uhr automatisch gestoppt.`,
+        bannerClass: 'bg-slate-200 border-b border-slate-300 text-slate-800 font-semibold'
+      };
+    }
+
+    // ---------------- DATA AGGREGATION ----------------
+    function computeRunnerStats() {
+      const lapsByRunner = new Map();
+      for (const r of appState.runners) lapsByRunner.set(r.id, []);
+      for (const l of appState.laps) {
+        if (lapsByRunner.has(l.runnerId)) {
+          lapsByRunner.get(l.runnerId).push(l);
+        }
+      }
+
+      const lapKm = parseFloat(appState.settings.lapDistanceKm) || 1.0;
+      const startSec = parseHHMM(appState.settings.startTime, '08:01');
+
+      const stats = appState.runners.map(r => {
+        const rl = lapsByRunner.get(r.id) || [];
+        rl.sort((a, b) => a.timestamp - b.timestamp);
+        const count = rl.length;
+        const lastLapTs = count > 0 ? rl[count - 1].timestamp : null;
+        const firstLapTs = count > 0 ? rl[0].timestamp : null;
+
+        let avgMs = null;
+        if (count > 0) {
+          const firstSec = getBerlinSecSinceMidnight(firstLapTs);
+          const raceStartApproxTs = firstLapTs - ((firstSec - startSec) * 1000);
+          if (firstSec > startSec && (firstSec - startSec) < 12 * 3600) {
+            avgMs = (lastLapTs - raceStartApproxTs) / count;
+          } else if (count >= 2) {
+            avgMs = (lastLapTs - firstLapTs) / (count - 1);
+          }
+        }
+
+        return {
+          ...r,
+          lapsList: rl,
+          lapCount: count,
+          distanceKm: count * lapKm,
+          lastLapTs,
+          firstLapTs,
+          avgMs
+        };
+      });
+
+      const ranked = [...stats].sort((a, b) => {
+        if (b.lapCount !== a.lapCount) return b.lapCount - a.lapCount;
+        if (a.lapCount > 0 && a.lastLapTs !== b.lastLapTs) return a.lastLapTs - b.lastLapTs;
+        return a.name.localeCompare(b.name, 'de');
+      });
+
+      ranked.forEach((item, idx) => {
+        item.rank = idx + 1;
+      });
+
+      return { stats, ranked };
+    }
+
+    // ---------------- CONNECTION (SSE + FALLBACK POLL) ----------------
+    let eventSource = null;
+
+    function setConnectionBadge(online) {
+      const badge = document.getElementById('conn-badge');
+      const dot = document.getElementById('conn-dot');
+      const txt = document.getElementById('conn-text');
+      if (online) {
+        badge.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+        txt.textContent = 'Live verbunden';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+        txt.textContent = 'Verbinde...';
+      }
+    }
+
+    function applyIncomingState(data) {
+      if (!data || !data.settings) return;
+      if (data.serverTime) {
+        serverOffsetMs = data.serverTime - Date.now();
+      }
+      appState = data;
+      if (adminPin) {
+        fetchAdminTokens();
+      }
+      renderAll();
+    }
+
+    function connectLiveStream() {
+      if (eventSource) {
+        try { eventSource.close(); } catch (e) {}
+      }
+      eventSource = new EventSource('/api/events');
+
+      eventSource.addEventListener('state', (e) => {
+        setConnectionBadge(true);
+        try {
+          applyIncomingState(JSON.parse(e.data));
+        } catch (err) {}
+      });
+
+      eventSource.onopen = () => setConnectionBadge(true);
+      eventSource.onerror = () => setConnectionBadge(false);
+    }
+
+    async function fetchStateFallback() {
+      try {
+        const res = await fetch('/api/state');
+        if (res.ok) {
+          setConnectionBadge(true);
+          applyIncomingState(await res.json());
+        }
+      } catch (e) {
+        setConnectionBadge(false);
+      }
+    }
+
+    async function checkLocalVpKey() {
+      if (!localVpKey) {
+        isVpAuthorizedDevice = false;
+        return;
+      }
+      try {
+        const res = await fetch('/api/vp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vpKey: localVpKey })
+        });
+        if (res.ok) {
+          const d = await res.json();
+          isVpAuthorizedDevice = Boolean(d.valid);
+          renderAll();
+        }
+      } catch (e) {}
+    }
+
+    async function fetchAdminTokens() {
+      if (!adminPin) return;
+      try {
+        const res = await fetch('/api/admin/tokens', {
+          headers: { 'x-admin-pin': adminPin }
+        });
+        if (res.ok) {
+          const d = await res.json();
+          adminTokensMap = d.tokens || {};
+          adminVpSecret = d.vpSecret || '';
+          isVpAuthorizedDevice = Boolean(localVpKey && localVpKey === adminVpSecret);
+          renderAdmin();
+        }
+      } catch (e) {}
+    }
+
+    // ---------------- RENDERING ----------------
+    let lastCanLogState = null;
+
+    function updateClockAndStatus() {
+      const now = nowSynced();
+      document.getElementById('hdr-clock').textContent = formatTimeBerlin(now);
+      const st = getRaceStatus(now);
+
+      const phaseEl = document.getElementById('hdr-phase-badge');
+      phaseEl.textContent = st.shortLabel;
+      phaseEl.className = st.canLog ? 'font-semibold text-emerald-400' : 'font-medium text-amber-300';
+
+      const banner = document.getElementById('race-banner');
+      banner.textContent = st.bannerText;
+      banner.className = `${st.bannerClass} px-4 py-2.5 text-center text-sm transition-colors`;
+
+      if (lastCanLogState !== st.canLog) {
+        lastCanLogState = st.canLog;
+        renderRunnerGrid();
+      } else if (currentView === 'log') {
+        updateCooldownBadges(now);
+      }
+    }
+
+    function updateCooldownBadges(now) {
+      const cooldownMs = Math.max(0, Number(appState.settings.cooldownSec || 10)) * 1000;
+      if (cooldownMs === 0) return;
+      document.querySelectorAll('[data-last-ts]').forEach(btn => {
+        const lastTs = Number(btn.getAttribute('data-last-ts') || '0');
+        const badge = btn.querySelector('.cd-badge');
+        if (!lastTs || !badge) return;
+        const diff = now - lastTs;
+        if (diff < cooldownMs) {
+          const rem = Math.ceil((cooldownMs - diff) / 1000);
+          badge.textContent = `Gerade geloggt (${rem}s)`;
+          badge.classList.remove('hidden');
+          btn.disabled = true;
+        } else if (!badge.classList.contains('hidden')) {
+          badge.classList.add('hidden');
+          if (getRaceStatus(now).canLog) btn.disabled = false;
+        }
+      });
+    }
+
+    function renderNavigation() {
+      document.getElementById('hdr-title').textContent = appState.settings.eventName || 'Rundenlauf Live-Tracker';
+      document.title = appState.settings.eventName || 'Rundenlauf Live-Tracker';
+
+      const isUnlocked = Boolean(adminPin);
+      document.getElementById('nav-admin').classList.toggle('hidden', !isUnlocked);
+      document.getElementById('btn-logout-top').classList.toggle('hidden', !isUnlocked);
+      document.getElementById('btn-unlock-top').classList.toggle('hidden', isUnlocked);
+
+      // Hide secondary tabs on VP Kiosk computer when Kiosk-Only is active & Admin locked
+      const hideExtras = kioskOnlyLocal && !isUnlocked;
+      const hideMobileBtn = hideExtras || appState.settings.allowMobileLogging === 'false';
+
+      document.getElementById('nav-board').classList.toggle('hidden', hideExtras);
+      document.getElementById('nav-mobile-link').classList.toggle('hidden', hideMobileBtn);
+
+      if (hideExtras && currentView === 'board') {
+        currentView = 'log';
+      }
+      if (!isUnlocked && currentView === 'admin') {
+        currentView = 'log';
+      }
+
+      document.getElementById('view-log').classList.toggle('hidden', currentView !== 'log');
+      document.getElementById('view-board').classList.toggle('hidden', currentView !== 'board');
+      document.getElementById('view-admin').classList.toggle('hidden', currentView !== 'admin');
+
+      const activeCls = 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white shadow-sm';
+      const idleCls = 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-slate-200 hover:bg-slate-700';
+      document.getElementById('nav-log').className = currentView === 'log' ? activeCls : idleCls;
+      document.getElementById('nav-board').className = (currentView === 'board' ? activeCls : idleCls) + (hideExtras ? ' hidden' : '');
+      document.getElementById('nav-admin').className = (currentView === 'admin'
+        ? 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-500 text-white ring-2 ring-indigo-300'
+        : 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-slate-800 text-indigo-300 hover:bg-slate-700') + (!isUnlocked ? ' hidden' : '');
+
+      // Check VP Mode lock
+      const vpLockedForThisBrowser = appState.settings.vpMode === 'locked' && !isVpAuthorizedDevice && !isUnlocked;
+      document.getElementById('vp-locked-notice').classList.toggle('hidden', !vpLockedForThisBrowser);
+      document.getElementById('vp-active-area').classList.toggle('hidden', vpLockedForThisBrowser);
+    }
+
+    function switchView(view) {
+      if (view === 'admin' && !adminPin) {
+        openPinModal();
+        return;
+      }
+      currentView = view;
+      renderAll();
+    }
+
+    function setLogSort(mode) {
+      logSortBy = mode;
+      ['name', 'bib', 'laps'].forEach(k => {
+        const el = document.getElementById('sort-' + k);
+        el.className = k === mode
+          ? 'px-3 py-2 rounded-lg text-xs font-bold bg-slate-900 text-white'
+          : 'px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200';
+      });
+      renderRunnerGrid();
+    }
+
+    function clearLogSearch() {
+      const inp = document.getElementById('log-search');
+      inp.value = '';
+      renderRunnerGrid();
+      inp.focus();
+    }
+
+    function renderRunnerGrid() {
+      const grid = document.getElementById('runner-grid');
+      const q = (document.getElementById('log-search').value || '').trim().toLowerCase();
+      document.getElementById('log-search-clear').classList.toggle('hidden', q.length === 0);
+
+      const { ranked } = computeRunnerStats();
+      let list = [...ranked];
+
+      if (q) {
+        list = list.filter(r =>
+          r.name.toLowerCase().includes(q) ||
+          r.bib.toLowerCase().includes(q) ||
+          r.category.toLowerCase().includes(q)
+        );
+      }
+
+      if (logSortBy === 'name') {
+        list.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+      } else if (logSortBy === 'bib') {
+        list.sort((a, b) => a.bib.localeCompare(b.bib, 'de', { numeric: true }) || a.name.localeCompare(b.name, 'de'));
+      } else {
+        list.sort((a, b) => b.lapCount - a.lapCount || a.name.localeCompare(b.name, 'de'));
+      }
+
+      if (appState.runners.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-slate-500">
+            <div class="text-3xl mb-2">👟</div>
+            <div class="font-bold text-slate-700">Noch keine Läufer angemeldet</div>
+            <div class="text-xs mt-1">Öffne oben rechts über das Schloss-Symbol die Verwaltung (Standard-PIN: 1234), um Teilnehmer vor 08:00 Uhr anzumelden.</div>
+          </div>`;
+        return;
+      }
+
+      if (list.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500">
+            Kein Läufer für „${esc(q)}“ gefunden.
+          </div>`;
+        return;
+      }
+
+      const now = nowSynced();
+      const status = getRaceStatus(now);
+      const cooldownMs = Math.max(0, Number(appState.settings.cooldownSec || 10)) * 1000;
+
+      grid.innerHTML = list.map(r => {
+        const inCooldown = r.lastLapTs && (now - r.lastLapTs < cooldownMs);
+        const remSec = inCooldown ? Math.ceil((cooldownMs - (now - r.lastLapTs)) / 1000) : 0;
+        const disabled = !status.canLog || inCooldown || isLoggingId === r.id;
+
+        const cardStyle = status.canLog
+          ? (inCooldown
+              ? 'bg-emerald-50 border-2 border-emerald-300 opacity-85 cursor-not-allowed'
+              : 'bg-white hover:bg-emerald-50/60 border-2 border-slate-200 hover:border-emerald-500 shadow-sm hover:shadow-md cursor-pointer')
+          : 'bg-slate-50 border border-slate-200 opacity-75 cursor-not-allowed';
+
+        return `
+          <button
+            type="button"
+            data-runner-id="${esc(r.id)}"
+            data-last-ts="${r.lastLapTs || 0}"
+            ${disabled ? 'disabled' : ''}
+            class="runner-btn text-left rounded-2xl p-4 flex flex-col justify-between min-h-[116px] ${cardStyle}"
+          >
+            <div class="flex items-start justify-between gap-2 w-full">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  ${r.bib ? `<span class="px-2 py-0.5 text-xs font-extrabold rounded-md bg-slate-900 text-white">#${esc(r.bib)}</span>` : ''}
+                  ${r.category ? `<span class="text-xs text-slate-500 truncate">${esc(r.category)}</span>` : ''}
+                </div>
+                <div class="font-extrabold text-lg text-slate-900 leading-snug mt-1 break-words">${esc(r.name)}</div>
+              </div>
+              <div class="text-right shrink-0 bg-slate-100 px-3 py-1.5 rounded-xl">
+                <div class="text-xl font-black text-emerald-700 leading-none">${r.lapCount}</div>
+                <div class="text-[10px] font-bold uppercase text-slate-500 mt-0.5">${r.lapCount === 1 ? 'Runde' : 'Runden'}</div>
+              </div>
+            </div>
+
+            <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-xs w-full">
+              <span class="text-slate-500">
+                ${r.lastLapTs ? `Letzte: ${formatTimeBerlin(r.lastLapTs)}` : 'Noch keine Runde'}
+              </span>
+              <span class="cd-badge ${inCooldown ? '' : 'hidden'} font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">
+                Gerade geloggt (${remSec}s)
+              </span>
+              ${!inCooldown && status.canLog ? `<span class="font-bold text-emerald-600">+ Runde</span>` : ''}
+            </div>
+          </button>`;
+      }).join('');
+    }
+
+    document.getElementById('runner-grid').addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-runner-id]');
+      if (!btn || btn.disabled) return;
+      const runnerId = btn.getAttribute('data-runner-id');
+      await logLapForRunner(runnerId);
+    });
+
+    async function logLapForRunner(runnerId) {
+      if (isLoggingId) return;
+      isLoggingId = runnerId;
+      renderRunnerGrid();
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (localVpKey) headers['x-vp-key'] = localVpKey;
+        if (adminPin) headers['x-admin-pin'] = adminPin;
+
+        const res = await fetch('/api/laps', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ runnerId })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.error || 'Runde konnte nicht gebucht werden.');
+        } else {
+          showLapToast(data.runnerName, data.lapNumber, data.lap.timestamp);
+          const searchEl = document.getElementById('log-search');
+          if (searchEl.value) searchEl.value = '';
+          await fetchStateFallback();
+        }
+      } catch (err) {
+        alert('Netzwerkfehler beim Speichern der Runde.');
+      } finally {
+        isLoggingId = null;
+        renderRunnerGrid();
+      }
+    }
+
+    function showLapToast(name, lapNum, ts) {
+      const toast = document.getElementById('lap-toast');
+      document.getElementById('lap-toast-title').textContent = `Runde #${lapNum} für ${name} gebucht!`;
+      document.getElementById('lap-toast-sub').textContent = `Gespeichert um ${formatTimeBerlin(ts)} Uhr`;
+      toast.classList.remove('hidden');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.add('hidden'), 2200);
+    }
+
+    function renderLeaderboard() {
+      const { ranked } = computeRunnerStats();
+      const lapKm = parseFloat(appState.settings.lapDistanceKm) || 1.0;
+      const totalLaps = appState.laps.length;
+      const totalKm = (totalLaps * lapKm).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+
+      document.getElementById('kpi-runners').textContent = String(appState.runners.length);
+      document.getElementById('kpi-laps').textContent = String(totalLaps);
+      document.getElementById('kpi-km').textContent = `${totalKm} km`;
+      document.getElementById('kpi-laplen').textContent = `${lapKm.toLocaleString('de-DE')} km`;
+
+      const q = (document.getElementById('board-search').value || '').trim().toLowerCase();
+      const filtered = q
+        ? ranked.filter(r => r.name.toLowerCase().includes(q) || r.bib.toLowerCase().includes(q) || r.category.toLowerCase().includes(q))
+        : ranked;
+
+      const tbody = document.getElementById('leaderboard-body');
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">Keine Einträge vorhanden.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(r => {
+        let rankBadge = `<span class="font-bold text-slate-600">${r.rank}.</span>`;
+        if (r.lapCount > 0 && r.rank === 1) rankBadge = `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-amber-100 text-amber-800 font-black">🥇</span>`;
+        else if (r.lapCount > 0 && r.rank === 2) rankBadge = `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-200 text-slate-800 font-black">🥈</span>`;
+        else if (r.lapCount > 0 && r.rank === 3) rankBadge = `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-orange-100 text-orange-800 font-black">🥉</span>`;
+
+        return `
+          <tr class="hover:bg-slate-50">
+            <td class="py-3 px-4">${rankBadge}</td>
+            <td class="py-3 px-4 font-mono text-xs font-bold text-slate-600">${r.bib ? '#' + esc(r.bib) : '–'}</td>
+            <td class="py-3 px-4">
+              <div class="font-bold text-slate-900">${esc(r.name)}</div>
+              ${r.category ? `<div class="text-xs text-slate-500">${esc(r.category)}</div>` : ''}
+            </td>
+            <td class="py-3 px-4 text-right font-black text-base text-emerald-700">${r.lapCount}</td>
+            <td class="py-3 px-4 text-right font-semibold text-slate-700">${r.distanceKm.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })} km</td>
+            <td class="py-3 px-4 text-right font-mono text-xs text-slate-600">${formatTimeBerlin(r.lastLapTs)}</td>
+            <td class="py-3 px-4 text-right font-mono text-xs text-slate-600">${formatDuration(r.avgMs)}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderAdmin() {
+      if (!adminPin) return;
+      document.getElementById('chk-kiosk-only').checked = kioskOnlyLocal;
+      document.getElementById('db-type-label').textContent =
+        appState.storageType === 'postgres' ? 'Datenbank: PostgreSQL (Cloud)' : 'Datenbank: Server-Speicher';
+
+      const vpStatusEl = document.getElementById('vp-auth-status');
+      if (isVpAuthorizedDevice) {
+        vpStatusEl.textContent = '✅ Dieser Browser ist als VP-Station autorisiert';
+        vpStatusEl.className = 'text-xs font-bold text-emerald-700';
+      } else {
+        vpStatusEl.textContent = appState.settings.vpMode === 'locked'
+          ? '⚠️ Noch nicht als VP-Station autorisiert'
+          : 'Sammel-Liste ist aktuell auf allen Rechnern offen';
+        vpStatusEl.className = 'text-xs font-semibold text-slate-500';
+      }
+
+      const st = appState.settings;
+      const setIfIdle = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && document.activeElement !== el) el.value = val;
+      };
+      setIfIdle('set-mode', st.mode || 'auto');
+      setIfIdle('set-event', st.eventName || '');
+      setIfIdle('set-start', st.startTime || '08:01');
+      setIfIdle('set-end', st.endTime || '16:16');
+      setIfIdle('set-reg', st.regCutoffTime || '08:00');
+      setIfIdle('set-km', st.lapDistanceKm || '1.0');
+      setIfIdle('set-cooldown', st.cooldownSec || '10');
+      setIfIdle('set-mobile', st.allowMobileLogging === 'false' ? 'false' : 'true');
+      setIfIdle('set-vpmode', st.vpMode === 'locked' ? 'locked' : 'open');
+
+      // Recent laps feed
+      const runnerMap = new Map(appState.runners.map(r => [r.id, r]));
+      const recent = [...appState.laps].sort((a, b) => b.timestamp - a.timestamp).slice(0, 35);
+      const recentEl = document.getElementById('admin-recent-laps');
+
+      if (recent.length === 0) {
+        recentEl.innerHTML = `<div class="text-xs text-slate-400 py-6 text-center">Noch keine Runden gebucht.</div>`;
+      } else {
+        recentEl.innerHTML = recent.map(l => {
+          const r = runnerMap.get(l.runnerId);
+          const srcBadge = l.source === 'mobile'
+            ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold">📱 Handy</span>`
+            : (l.source === 'admin'
+                ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">⚙ Admin</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">🖥 VP</span>`);
+          return `
+            <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-bold text-slate-800 truncate">${r ? esc(r.name) : 'Unbekannt'}</span>
+                  ${srcBadge}
+                </div>
+                <div class="text-slate-500 font-mono">${formatTimeBerlin(l.timestamp)} Uhr</div>
+              </div>
+              <button onclick="stornoLap('${esc(l.id)}')" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold shrink-0">
+                Storno
+              </button>
+            </div>`;
+        }).join('');
+      }
+
+      // Runners table in Admin
+      const { stats } = computeRunnerStats();
+      stats.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+      const tbody = document.getElementById('admin-runners-body');
+
+      if (stats.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-xs text-slate-400">Noch keine Teilnehmer gemeldet.</td></tr>`;
+      } else {
+        tbody.innerHTML = stats.map(r => {
+          const lastLapId = r.lapsList.length > 0 ? r.lapsList[r.lapsList.length - 1].id : '';
+          const sec = adminTokensMap[r.id] || {};
+          return `
+            <tr class="hover:bg-slate-50">
+              <td class="py-2 px-3 font-mono text-xs font-bold text-slate-600">${r.bib ? '#' + esc(r.bib) : '–'}</td>
+              <td class="py-2 px-3">
+                <div class="font-semibold text-slate-900">${esc(r.name)}</div>
+                ${r.category ? `<div class="text-xs text-slate-400">${esc(r.category)}</div>` : ''}
+              </td>
+              <td class="py-2 px-3 font-mono text-xs font-bold text-indigo-700">${esc(sec.accessCode || '…')}</td>
+              <td class="py-2 px-3 text-center font-black text-emerald-700">${r.lapCount}</td>
+              <td class="py-2 px-3 text-right whitespace-nowrap space-x-1">
+                <button onclick="openQrModal('${esc(r.id)}')" title="Persönlicher Handy-QR-Code & Link" class="px-2.5 py-1 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-800 font-bold text-xs">📱 QR / Link</button>
+                <button onclick="adminAddLap('${esc(r.id)}')" title="Manuell +1 Runde" class="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-bold text-xs">+1</button>
+                <button onclick="stornoLap('${esc(lastLapId)}')" ${!lastLapId ? 'disabled' : ''} title="Letzte Runde abziehen" class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 disabled:opacity-40 text-amber-900 font-bold text-xs">-1</button>
+                <button onclick="deleteRunner('${esc(r.id)}')" title="Läufer löschen" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-bold text-xs">🗑</button>
+              </td>
+            </tr>`;
+        }).join('');
+      }
+    }
+
+    function renderAll() {
+      renderNavigation();
+      updateClockAndStatus();
+      renderRunnerGrid();
+      renderLeaderboard();
+      renderAdmin();
+    }
+
+    // ---------------- QR MODAL & PRINTABLE QR CARDS ----------------
+    function openQrModal(runnerId) {
+      const r = appState.runners.find(x => x.id === runnerId);
+      const sec = adminTokensMap[runnerId];
+      if (!r || !sec || !sec.token) {
+        alert('Zugangsdaten werden noch geladen – bitte kurz warten.');
+        return;
+      }
+      activeQrRunnerId = runnerId;
+      const origin = window.location.origin;
+      const personalUrl = `${origin}/r/${sec.token}`;
+
+      document.getElementById('qr-runner-bib').textContent = r.bib ? `Startnummer #${r.bib}` : '';
+      document.getElementById('qr-runner-name').textContent = r.name;
+      document.getElementById('qr-code-text').textContent = sec.accessCode || '–';
+      document.getElementById('qr-url-input').value = personalUrl;
+      document.getElementById('qr-open-btn').href = personalUrl;
+      document.getElementById('qr-img').src = `/api/qr/${encodeURIComponent(sec.token)}?origin=${encodeURIComponent(origin)}`;
+
+      document.getElementById('qr-modal').classList.remove('hidden');
+    }
+
+    function closeQrModal() {
+      document.getElementById('qr-modal').classList.add('hidden');
+      activeQrRunnerId = null;
+    }
+
+    async function copyQrLink() {
+      const inp = document.getElementById('qr-url-input');
+      try {
+        await navigator.clipboard.writeText(inp.value);
+        alert('Persönlicher Handy-Link in die Zwischenablage kopiert!');
+      } catch (e) {
+        inp.select();
+        document.execCommand('copy');
+        alert('Link kopiert!');
+      }
+    }
+
+    async function regenerateRunnerToken() {
+      if (!activeQrRunnerId) return;
+      if (!confirm('Neuen Link & Code für diesen Teilnehmer erzeugen? Der bisherige QR-Link auf seinem Handy wird dadurch sofort ungültig.')) return;
+      const res = await adminFetch(`/api/admin/runners/${encodeURIComponent(activeQrRunnerId)}/regenerate-token`, {
+        method: 'POST'
+      });
+      if (res.ok) {
+        const d = await res.json();
+        adminTokensMap[activeQrRunnerId] = { token: d.token, accessCode: d.accessCode };
+        openQrModal(activeQrRunnerId);
+        renderAdmin();
+      }
+    }
+
+    function printAllQrCards() {
+      if (appState.runners.length === 0) {
+        alert('Bitte zuerst Teilnehmer anmelden.');
+        return;
+      }
+      const origin = window.location.origin;
+      const sorted = [...appState.runners].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+      const evTitle = esc(appState.settings.eventName || 'Rundenlauf');
+
+      const cardsHtml = sorted.map(r => {
+        const sec = adminTokensMap[r.id] || {};
+        if (!sec.token) return '';
+        const qrSrc = `${origin}/api/qr/${encodeURIComponent(sec.token)}?origin=${encodeURIComponent(origin)}`;
+        return `
+          <div class="card">
+            <div class="ev">${evTitle} • Persönlicher Handy-Logger</div>
+            <div class="name">${r.bib ? `#${esc(r.bib)} ` : ''}${esc(r.name)}</div>
+            ${r.category ? `<div class="cat">${esc(r.category)}</div>` : ''}
+            <img src="${qrSrc}" alt="QR" />
+            <div class="code-lbl">Oder unter <b>${esc(origin)}/mobil</b> Code eingeben:</div>
+            <div class="code">${esc(sec.accessCode || '')}</div>
+          </div>`;
+      }).join('');
+
+      const win = window.open('', '_blank');
+      if (!win) {
+        alert('Pop-up blockiert – bitte Pop-ups für diese Seite erlauben.');
+        return;
+      }
+      win.document.write(`<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>QR-Startkarten • ${evTitle}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; color: #0f172a; }
+    .toolbar { margin-bottom: 16px; padding: 12px; background: #f1f5f9; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .btn { background: #0f172a; color: #fff; border: 0; padding: 8px 16px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { border: 1.5px dashed #94a3b8; border-radius: 12px; padding: 12px; text-align: center; page-break-inside: avoid; }
+    .ev { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+    .name { font-size: 16px; font-weight: 800; margin-top: 4px; }
+    .cat { font-size: 11px; color: #64748b; }
+    .card img { width: 140px; height: 140px; margin: 8px auto; display: block; }
+    .code-lbl { font-size: 10px; color: #475569; }
+    .code { font-family: monospace; font-size: 18px; font-weight: 900; letter-spacing: 2px; margin-top: 2px; }
+    @media print { .toolbar { display: none; } body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div><strong>${sorted.length} persönliche QR-Startkarten</strong> – jeder Teilnehmer kann damit ausschließlich seine eigenen Runden auf dem Smartphone loggen.</div>
+    <button class="btn" onclick="window.print()">🖨 Jetzt drucken</button>
+  </div>
+  <div class="grid">${cardsHtml}</div>
+</body>
+</html>`);
+      win.document.close();
+    }
+
+    // ---------------- ADMIN AUTH & ACTIONS ----------------
+    function openPinModal() {
+      document.getElementById('pin-error').classList.add('hidden');
+      document.getElementById('pin-input').value = '';
+      document.getElementById('pin-modal').classList.remove('hidden');
+      setTimeout(() => document.getElementById('pin-input').focus(), 50);
+    }
+
+    function closePinModal() {
+      document.getElementById('pin-modal').classList.add('hidden');
+    }
+
+    async function submitPin(e) {
+      e.preventDefault();
+      const pin = document.getElementById('pin-input').value.trim();
+      if (!pin) return;
+      try {
+        const res = await fetch('/api/admin/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        if (res.ok) {
+          adminPin = pin;
+          sessionStorage.setItem('rl_admin_pin', pin);
+          closePinModal();
+          currentView = 'admin';
+          await fetchAdminTokens();
+          renderAll();
+        } else {
+          document.getElementById('pin-error').classList.remove('hidden');
+        }
+      } catch (err) {
+        alert('Server nicht erreichbar.');
+      }
+    }
+
+    function logoutAdmin() {
+      adminPin = '';
+      adminTokensMap = {};
+      sessionStorage.removeItem('rl_admin_pin');
+      closeQrModal();
+      currentView = 'log';
+      renderAll();
+    }
+
+    function toggleKioskOnly(checked) {
+      kioskOnlyLocal = Boolean(checked);
+      localStorage.setItem('rl_kiosk_only', kioskOnlyLocal ? 'true' : 'false');
+    }
+
+    function authorizeThisVpComputer() {
+      if (!adminVpSecret) {
+        alert('VP-Schlüssel wird geladen – bitte kurz warten.');
+        return;
+      }
+      localVpKey = adminVpSecret;
+      localStorage.setItem('rl_vp_key', localVpKey);
+      isVpAuthorizedDevice = true;
+      renderAll();
+      alert('Dieser Rechner ist jetzt dauerhaft als offizielle VP-Station gespeichert.');
+    }
+
+    async function adminFetch(url, options = {}) {
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-admin-pin': adminPin,
+        ...(options.headers || {})
+      };
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        alert('PIN abgelaufen oder geändert. Bitte erneut anmelden.');
+        logoutAdmin();
+        throw new Error('Unauthorized');
+      }
+      return res;
+    }
+
+    async function addSingleRunner(e) {
+      e.preventDefault();
+      const bib = document.getElementById('inp-bib').value.trim();
+      const name = document.getElementById('inp-name').value.trim();
+      const category = document.getElementById('inp-cat').value.trim();
+      if (!name) return;
+
+      const res = await adminFetch('/api/admin/runners', {
+        method: 'POST',
+        body: JSON.stringify({ bib, name, category })
+      });
+      if (res.ok) {
+        document.getElementById('inp-bib').value = '';
+        document.getElementById('inp-name').value = '';
+        document.getElementById('inp-cat').value = '';
+        document.getElementById('inp-name').focus();
+        await fetchAdminTokens();
+        await fetchStateFallback();
+      }
+    }
+
+    async function addBulkRunners() {
+      const raw = document.getElementById('inp-bulk').value;
+      const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (lines.length === 0) return;
+
+      const runners = lines.map(line => {
+        const sep = line.includes(';') ? ';' : (line.includes('\t') ? '\t' : null);
+        if (sep) {
+          const parts = line.split(sep).map(s => s.trim());
+          if (parts.length >= 3) return { bib: parts[0], name: parts[1], category: parts[2] };
+          if (parts.length === 2) return { bib: parts[0], name: parts[1], category: '' };
+        }
+        return { bib: '', name: line, category: '' };
+      }).filter(r => r.name);
+
+      const res = await adminFetch('/api/admin/runners', {
+        method: 'POST',
+        body: JSON.stringify({ runners })
+      });
+      if (res.ok) {
+        document.getElementById('inp-bulk').value = '';
+        await fetchAdminTokens();
+        await fetchStateFallback();
+      }
+    }
+
+    async function adminAddLap(runnerId) {
+      await adminFetch('/api/admin/laps', {
+        method: 'POST',
+        body: JSON.stringify({ runnerId })
+      });
+      await fetchStateFallback();
+    }
+
+    async function stornoLap(lapId) {
+      if (!lapId) return;
+      await adminFetch('/api/admin/laps/' + encodeURIComponent(lapId), { method: 'DELETE' });
+      await fetchStateFallback();
+    }
+
+    async function deleteRunner(id) {
+      const r = appState.runners.find(x => x.id === id);
+      const name = r ? r.name : id;
+      if (!confirm(`Läufer „${name}“ inklusive aller geloggten Runden wirklich löschen?`)) return;
+      await adminFetch('/api/admin/runners/' + encodeURIComponent(id), { method: 'DELETE' });
+      await fetchStateFallback();
+    }
+
+    async function saveSettings() {
+      const newPin = document.getElementById('set-newpin').value.trim();
+      const selectedVpMode = document.getElementById('set-vpmode').value;
+
+      // Auto-authorize current Admin PC if switching to locked VP mode and not yet authorized
+      if (selectedVpMode === 'locked' && !isVpAuthorizedDevice && adminVpSecret) {
+        if (confirm('Du aktivierst den geschützten VP-Modus. Soll DIESER Rechner direkt als offizielle VP-Station freigeschaltet werden?')) {
+          localVpKey = adminVpSecret;
+          localStorage.setItem('rl_vp_key', localVpKey);
+          isVpAuthorizedDevice = true;
+        }
+      }
+
+      const payload = {
+        mode: document.getElementById('set-mode').value,
+        eventName: document.getElementById('set-event').value.trim() || 'Rundenlauf Live-Tracker',
+        startTime: document.getElementById('set-start').value || '08:01',
+        endTime: document.getElementById('set-end').value || '16:16',
+        regCutoffTime: document.getElementById('set-reg').value || '08:00',
+        lapDistanceKm: document.getElementById('set-km').value || '1.0',
+        cooldownSec: document.getElementById('set-cooldown').value || '10',
+        allowMobileLogging: document.getElementById('set-mobile').value,
+        vpMode: selectedVpMode
+      };
+      if (newPin) payload.newPin = newPin;
+
+      const res = await adminFetch('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        if (newPin) {
+          adminPin = newPin;
+          sessionStorage.setItem('rl_admin_pin', newPin);
+          document.getElementById('set-newpin').value = '';
+        }
+        await fetchStateFallback();
+        alert('Einstellungen gespeichert.');
+      } else {
+        const d = await res.json();
+        alert(d.error || 'Fehler beim Speichern.');
+      }
+    }
+
+    async function resetAllLaps() {
+      if (!confirm('Alle bisher geloggten Runden auf 0 zurücksetzen? (Die angemeldeten Läufer und ihre Handy-QR-Codes bleiben erhalten)')) return;
+      await adminFetch('/api/admin/reset-laps', { method: 'POST' });
+      await fetchStateFallback();
+    }
+
+    async function resetEverything() {
+      if (!confirm('ACHTUNG: Wirklich ALLE Läufer und ALLE Runden unwiderruflich löschen?')) return;
+      await adminFetch('/api/admin/reset-all', { method: 'POST' });
+      await fetchStateFallback();
+    }
+
+    // ---------------- EXCEL (.XLSX) & BACKUP EXPORT ----------------
+    function exportExcel() {
+      const { ranked } = computeRunnerStats();
+      const lapKm = parseFloat(appState.settings.lapDistanceKm) || 1.0;
+      const origin = window.location.origin;
+
+      const sheet1Data = ranked.map(r => ({
+        'Platz': r.rank,
+        'Startnummer': r.bib || '',
+        'Name': r.name,
+        'Verein / Klasse': r.category || '',
+        'Runden': r.lapCount,
+        'Distanz (km)': Number(r.distanceKm.toFixed(2)),
+        'Erste Buchung': r.firstLapTs ? formatTimeBerlin(r.firstLapTs) : '',
+        'Letzte Runde': r.lastLapTs ? formatTimeBerlin(r.lastLapTs) : '',
+        'Ø Rundenzeit': formatDuration(r.avgMs)
+      }));
+
+      const runnerMap = new Map(appState.runners.map(r => [r.id, r]));
+      const perRunnerCounter = new Map();
+      const perRunnerPrevTs = new Map();
+      const sortedLaps = [...appState.laps].sort((a, b) => a.timestamp - b.timestamp);
+
+      const sheet2Data = sortedLaps.map((l, idx) => {
+        const r = runnerMap.get(l.runnerId);
+        const num = (perRunnerCounter.get(l.runnerId) || 0) + 1;
+        perRunnerCounter.set(l.runnerId, num);
+        const prevTs = perRunnerPrevTs.get(l.runnerId);
+        perRunnerPrevTs.set(l.runnerId, l.timestamp);
+        const quelle = l.source === 'mobile' ? 'Handy (Teilnehmer)' : (l.source === 'admin' ? 'Admin-Korrektur' : 'VP-Station');
+
+        return {
+          'Buchung #': idx + 1,
+          'Uhrzeit': formatTimeBerlin(l.timestamp),
+          'Startnummer': r?.bib || '',
+          'Name': r?.name || 'Unbekannt',
+          'Verein / Klasse': r?.category || '',
+          'Runde Nr.': num,
+          'Distanz kumuliert (km)': Number((num * lapKm).toFixed(2)),
+          'Rundenzeit (seit Vorrunde)': prevTs ? formatDuration(l.timestamp - prevTs) : '–',
+          'Quelle': quelle
+        };
+      });
+
+      const sheet3Data = [...appState.runners]
+        .sort((a, b) => a.name.localeCompare(b.name, 'de'))
+        .map(r => {
+          const sec = adminTokensMap[r.id] || {};
+          return {
+            'Startnummer': r.bib || '',
+            'Name': r.name,
+            'Verein / Klasse': r.category || '',
+            'Handy-Code (/mobil)': sec.accessCode || '',
+            'Persönlicher Direktlink': sec.token ? `${origin}/r/${sec.token}` : ''
+          };
+        });
+
+      if (typeof XLSX === 'undefined') {
+        alert('Excel-Bibliothek nicht geladen – bitte Internetverbindung prüfen.');
+        return;
+      }
+
+      const wb = XLSX.utils.book_new();
+      const ws1 = XLSX.utils.json_to_sheet(sheet1Data.length ? sheet1Data : [{ Hinweis: 'Keine Läufer vorhanden' }]);
+      const ws2 = XLSX.utils.json_to_sheet(sheet2Data.length ? sheet2Data : [{ Hinweis: 'Keine Runden vorhanden' }]);
+      const ws3 = XLSX.utils.json_to_sheet(sheet3Data.length ? sheet3Data : [{ Hinweis: 'Keine Läufer vorhanden' }]);
+
+      ws1['!cols'] = [{ wch: 8 }, { wch: 14 }, { wch: 26 }, { wch: 22 }, { wch: 10 }, { wch: 14 }, { wch: 15 }, { wch: 15 }, { wch: 16 }];
+      ws2['!cols'] = [{ wch: 11 }, { wch: 12 }, { wch: 14 }, { wch: 26 }, { wch: 20 }, { wch: 11 }, { wch: 22 }, { wch: 24 }, { wch: 20 }];
+      ws3['!cols'] = [{ wch: 14 }, { wch: 26 }, { wch: 22 }, { wch: 18 }, { wch: 52 }];
+
+      XLSX.utils.book_append_sheet(wb, ws1, 'Rangliste');
+      XLSX.utils.book_append_sheet(wb, ws2, 'Rundenprotokoll');
+      XLSX.utils.book_append_sheet(wb, ws3, 'Teilnehmer-Links');
+
+      const dateStr = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `Rundenlauf_Ergebnisse_${dateStr}.xlsx`);
+    }
+
+    async function downloadJsonBackup() {
+      const res = await adminFetch('/api/admin/backup');
+      if (!res.ok) return;
+      const data = await res.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Rundenlauf_Backup_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+      a.click();
+    }
+
+    async function importJsonBackup(ev) {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      if (!confirm('Vorhandene Daten durch dieses Backup ersetzen?')) {
+        ev.target.value = '';
+        return;
+      }
+      const text = await file.text();
+      try {
+        const parsed = JSON.parse(text);
+        const res = await adminFetch('/api/admin/import', {
+          method: 'POST',
+          body: JSON.stringify(parsed)
+        });
+        if (res.ok) {
+          alert('Backup erfolgreich wiederhergestellt!');
+          await fetchAdminTokens();
+          await fetchStateFallback();
+        }
+      } catch (e) {
+        alert('Ungültige Backup-Datei.');
+      }
+      ev.target.value = '';
+    }
+
+    // ---------------- BOOTSTRAP ----------------
+    checkLocalVpKey();
+    if (adminPin) fetchAdminTokens();
+    fetchStateFallback();
+    connectLiveStream();
+    setInterval(updateClockAndStatus, 1000);
+    setInterval(fetchStateFallback, 15000);
+  </script>
+</body>
+</html>

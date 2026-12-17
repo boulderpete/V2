@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Mein Runden-Logger • Teilnehmer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tap-btn {
+      transition: transform 0.08s ease, box-shadow 0.15s ease;
+      user-select: none;
+    }
+    .tap-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.93); }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    .animate-pop { animation: popIn 0.16s ease-out forwards; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- MOBILE HEADER -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <h1 id="m-event-title" class="font-bold text-base truncate">Rundenlauf Live-Tracker</h1>
+          <span id="m-conn-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" title="Verbindungsstatus"></span>
+        </div>
+        <div class="flex items-center gap-2 text-xs text-slate-300 mt-0.5">
+          <span id="m-clock" class="font-mono font-semibold text-white">--:--:--</span>
+          <span>Uhr</span>
+          <span>•</span>
+          <span id="m-phase-label" class="text-amber-300 truncate">Verbinde...</span>
+        </div>
+      </div>
+
+      <!-- Tab Switcher (only visible once logged in as runner) -->
+      <div id="m-tabs" class="hidden flex items-center bg-slate-800 p-1 rounded-xl shrink-0">
+        <button id="tab-me" onclick="switchMobileTab('me')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white">
+          Mein Lauf
+        </button>
+        <button id="tab-board" onclick="switchMobileTab('board')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white">
+          Rangliste
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- STATUS BANNER -->
+  <div id="m-banner" class="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-center text-xs font-medium">
+    Lade Teilnehmer-Zugang...
+  </div>
+
+  <!-- MAIN CONTAINER -->
+  <main class="flex-1 max-w-lg w-full mx-auto px-4 py-5 flex flex-col">
+
+    <!-- ==================== LOGIN SCREEN (CODE INPUT) ==================== -->
+    <section id="screen-login" class="hidden my-auto space-y-5">
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6 space-y-4 text-center">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl font-bold">
+          🏃
+        </div>
+        <div>
+          <h2 class="text-xl font-extrabold text-slate-900">Persönlicher Handy-Logger</h2>
+          <p class="text-xs text-slate-500 mt-1">
+            Gib deinen 6-stelligen Teilnehmer-Code ein oder scanne deinen persönlichen QR-Code von der Anmeldung.
+          </p>
+        </div>
+
+        <form onsubmit="loginWithCode(event)" class="space-y-3">
+          <input
+            id="code-input"
+            type="text"
+            maxlength="10"
+            autocomplete="off"
+            autocapitalize="characters"
+            placeholder="CODE (z. B. 7K4M9P)"
+            class="w-full px-4 py-3.5 text-center text-xl font-mono font-black uppercase tracking-widest rounded-2xl border-2 border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 outline-none"
+          />
+          <div id="login-error" class="hidden text-xs font-bold text-rose-600"></div>
+          <button
+            type="submit"
+            id="btn-code-submit"
+            class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-base shadow-md"
+          >
+            Mein Läufer-Profil öffnen
+          </button>
+        </form>
+      </div>
+
+      <div class="text-center">
+        <a href="/" class="text-xs font-semibold text-slate-500 hover:text-slate-800 underline">
+          Zur öffentlichen Übersicht / Rangliste
+        </a>
+      </div>
+    </section>
+
+    <!-- ==================== PERSONAL RUNNER LOGGER SCREEN ==================== -->
+    <section id="screen-runner" class="hidden space-y-4">
+
+      <!-- Personal Profile Card -->
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-extrabold uppercase">
+                Persönlicher Zugang
+              </span>
+              <span id="r-bib" class="hidden px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-xs font-mono font-extrabold"></span>
+            </div>
+            <h2 id="r-name" class="text-2xl font-black text-slate-900 mt-1.5 break-words leading-tight">—</h2>
+            <p id="r-cat" class="text-xs text-slate-500 mt-0.5"></p>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-[11px] font-bold uppercase text-slate-400">Platz</div>
+            <div id="r-rank" class="text-xl font-black text-indigo-600">–</div>
+          </div>
+        </div>
+
+        <!-- KPI Strip -->
+        <div class="grid grid-cols-3 gap-2.5 mt-4 pt-4 border-t border-slate-100 text-center">
+          <div class="bg-slate-50 rounded-2xl py-2.5 px-2">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Runden</div>
+            <div id="r-laps" class="text-2xl font-black text-emerald-600 mt-0.5">0</div>
+          </div>
+          <div class="bg-slate-50 rounded-2xl py-2.5 px-2">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Distanz</div>
+            <div id="r-km" class="text-lg font-extrabold text-slate-900 mt-1">0,0 km</div>
+          </div>
+          <div class="bg-slate-50 rounded-2xl py-2.5 px-2">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Ø Runde</div>
+            <div id="r-avg" class="text-sm font-mono font-bold text-slate-800 mt-1.5">–</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- GIANT PERSONAL LAP LOG BUTTON -->
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-4">
+        <button
+          id="btn-log-my-lap"
+          type="button"
+          onclick="logMyLap()"
+          disabled
+          class="tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center shadow-lg bg-slate-200 text-slate-500 cursor-not-allowed"
+        >
+          <span id="btn-log-icon" class="text-3xl">⏱</span>
+          <span id="btn-log-main" class="text-xl font-black tracking-tight">Warte auf Freigabe...</span>
+          <span id="btn-log-sub" class="text-xs font-medium opacity-90"></span>
+        </button>
+        <p class="text-[11px] text-center text-slate-400 mt-2.5">
+          Du kannst deine Runden wahlweise hier auf deinem Handy oder am Verpflegungspunkt (VP) loggen – beides zählt auf dasselbe Konto.
+        </p>
+      </div>
+
+      <!-- PERSONAL LAP TIMES LIST -->
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-extrabold text-slate-900 uppercase tracking-wide">Meine geloggten Rundenzeiten</h3>
+          <span id="r-last-info" class="text-xs text-slate-400"></span>
+        </div>
+        <div id="r-lap-history" class="space-y-2 max-h-80 overflow-y-auto">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Footer Switch / Logout Device -->
+      <div class="pt-2 pb-6 text-center space-y-2">
+        <div class="text-xs text-slate-400">
+          Persönlicher Code: <span id="r-code-footer" class="font-mono font-bold text-slate-600">------</span>
+        </div>
+        <button onclick="switchRunnerAccount()" class="text-xs font-semibold text-slate-400 hover:text-rose-600 underline">
+          Anderen Teilnehmer-Code auf diesem Handy verwenden
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== READ-ONLY LIVE LEADERBOARD TAB ==================== -->
+    <section id="screen-board" class="hidden space-y-4">
+      <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <h2 class="text-base font-extrabold text-slate-900">Live-Rangliste</h2>
+            <p class="text-xs text-slate-500">Nur-Lese-Ansicht • Deine Zeile ist grün markiert</p>
+          </div>
+          <button onclick="switchMobileTab('me')" class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold">
+            ← Zurück zum Logger
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 text-slate-500 uppercase border-b border-slate-200">
+              <tr>
+                <th class="py-2.5 px-3">Pl.</th>
+                <th class="py-2.5 px-3">Name</th>
+                <th class="py-2.5 px-3 text-right">Runden</th>
+                <th class="py-2.5 px-3 text-right">km</th>
+              </tr>
+            </thead>
+            <tbody id="m-board-body" class="divide-y divide-slate-100">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- CONFIRMATION TOAST -->
+  <div id="m-toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-emerald-600 text-white px-5 py-4 rounded-2xl shadow-2xl flex items-center gap-3 w-[92%] max-w-md animate-pop">
+    <div class="text-2xl">✅</div>
+    <div>
+      <div id="m-toast-title" class="font-extrabold text-base">Runde gespeichert!</div>
+      <div id="m-toast-sub" class="text-xs text-emerald-100"></div>
+    </div>
+  </div>
+
+  <script>
+    let myToken = '';
+    let serverOffsetMs = 0;
+    let mobileTab = 'me'; // 'me' | 'board'
+    let isSubmittingLap = false;
+    let toastTimeout = null;
+    let sse = null;
+
+    let runnerData = null; // { runner, myLaps, leaderboard, settings, serverTime }
+
+    function esc(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function nowSynced() {
+      return Date.now() + serverOffsetMs;
+    }
+
+    function formatTimeBerlin(ts) {
+      if (!ts) return '–';
+      return new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).format(new Date(ts));
+    }
+
+    function formatDuration(ms) {
+      if (!ms || ms <= 0 || !isFinite(ms)) return '–';
+      const totalSec = Math.round(ms / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} min`;
+    }
+
+    function getBerlinSecSinceMidnight(ts) {
+      const parts = new Intl.DateTimeFormat('de-DE', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).formatToParts(new Date(ts));
+      const m = {};
+      for (const p of parts) m[p.type] = p.value;
+      return (parseInt(m.hour || '0', 10) % 24) * 3600 + parseInt(m.minute || '0', 10) * 60 + parseInt(m.second || '0', 10);
+    }
+
+    function parseHHMM(val, fallback) {
+      const s = typeof val === 'string' && /^\d{1,2}:\d{2}$/.test(val.trim()) ? val.trim() : fallback;
+      const [h, m] = s.split(':').map(Number);
+      return h * 3600 + m * 60;
+    }
+
+    function formatCountdown(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(r).padStart(2, '0')}s`;
+      if (m > 0) return `${m}m ${String(r).padStart(2, '0')}s`;
+      return `${r}s`;
+    }
+
+    function getRaceStatus(nowMs = nowSynced()) {
+      const st = runnerData?.settings || {
+        mode: 'auto',
+        regCutoffTime: '08:00',
+        startTime: '08:01',
+        endTime: '16:16',
+        allowMobileLogging: 'true'
+      };
+
+      if (st.allowMobileLogging === 'false') {
+        return {
+          canLog: false,
+          shortLabel: 'Nur am VP aktiv',
+          bannerText: 'ℹ️ Handy-Logging ist deaktiviert – bitte direkt am Verpflegungspunkt (VP) loggen.',
+          bannerClass: 'bg-amber-50 border-b border-amber-200 text-amber-900'
+        };
+      }
+
+      if (st.mode === 'open') {
+        return {
+          canLog: true,
+          shortLabel: 'Freigeschaltet',
+          bannerText: '🟢 Freigeschaltet – du kannst deine Runden jetzt direkt hier loggen.',
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold'
+        };
+      }
+      if (st.mode === 'closed') {
+        return {
+          canLog: false,
+          shortLabel: 'Gesperrt',
+          bannerText: '🔴 Runden-Logging ist aktuell durch die Rennleitung gesperrt.',
+          bannerClass: 'bg-rose-50 border-b border-rose-200 text-rose-900 font-semibold'
+        };
+      }
+
+      const cur = getBerlinSecSinceMidnight(nowMs);
+      const start = parseHHMM(st.startTime, '08:01');
+      const end = parseHHMM(st.endTime, '16:16');
+
+      if (cur < start) {
+        return {
+          canLog: false,
+          shortLabel: `Start ${st.startTime} Uhr`,
+          bannerText: `⏳ Startet automatisch um ${st.startTime} Uhr (in ${formatCountdown(start - cur)}).`,
+          bannerClass: 'bg-amber-50 border-b border-amber-200 text-amber-900 font-medium'
+        };
+      }
+      if (cur >= start && cur < end) {
+        return {
+          canLog: true,
+          shortLabel: 'Rennen läuft',
+          bannerText: `🟢 RENNEN LÄUFT • Restzeit bis ${st.endTime} Uhr: ${formatCountdown(end - cur)}`,
+          bannerClass: 'bg-emerald-50 border-b border-emerald-200 text-emerald-900 font-semibold'
+        };
+      }
+      return {
+        canLog: false,
+        shortLabel: 'Beendet',
+        bannerText: `🏁 Rennen beendet (Automatischer Stopp um ${st.endTime} Uhr).`,
+        bannerClass: 'bg-slate-200 border-b border-slate-300 text-slate-800 font-semibold'
+      };
+    }
+
+    // ---------------- TOKEN DETECTION ----------------
+    function detectInitialToken() {
+      const pathMatch = window.location.pathname.match(/^\/r\/([a-zA-Z0-9_-]+)/);
+      if (pathMatch && pathMatch[1]) {
+        localStorage.setItem('rl_my_runner_token', pathMatch[1]);
+        return pathMatch[1];
+      }
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('t')) {
+        const t = params.get('t').trim();
+        localStorage.setItem('rl_my_runner_token', t);
+        return t;
+      }
+      return localStorage.getItem('rl_my_runner_token') || '';
+    }
+
+    function setConnOnline(online) {
+      const dot = document.getElementById('m-conn-dot');
+      dot.className = online
+        ? 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0'
+        : 'w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0';
+    }
+
+    // ---------------- LOGIN & STREAM ----------------
+    async function loginWithCode(e) {
+      e.preventDefault();
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+      const code = document.getElementById('code-input').value.trim();
+      if (!code) return;
+
+      try {
+        const res = await fetch('/api/runner/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errEl.textContent = data.error || 'Code nicht gefunden.';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        myToken = data.token;
+        localStorage.setItem('rl_my_runner_token', myToken);
+        try {
+          window.history.replaceState({}, '', '/r/' + encodeURIComponent(myToken));
+        } catch (err) {}
+        await loadRunnerSession();
+      } catch (err) {
+        errEl.textContent = 'Verbindungsfehler zum Server.';
+        errEl.classList.remove('hidden');
+      }
+    }
+
+    function switchRunnerAccount() {
+      if (!confirm('Möchtest du deinen persönlichen Zugang auf diesem Handy abmelden, um einen anderen Code einzugeben?')) return;
+      if (sse) {
+        try { sse.close(); } catch (e) {}
+        sse = null;
+      }
+      myToken = '';
+      runnerData = null;
+      localStorage.removeItem('rl_my_runner_token');
+      try {
+        window.history.replaceState({}, '', '/mobil');
+      } catch (e) {}
+      showLoginScreen();
+    }
+
+    function showLoginScreen(errorMsg = '') {
+      document.getElementById('m-tabs').classList.add('hidden');
+      document.getElementById('screen-runner').classList.add('hidden');
+      document.getElementById('screen-board').classList.add('hidden');
+      document.getElementById('screen-login').classList.remove('hidden');
+      document.getElementById('m-banner').textContent = 'Bitte melde dich mit deinem persönlichen Teilnehmer-Code oder QR-Link an.';
+      document.getElementById('m-banner').className = 'bg-slate-200 border-b border-slate-300 text-slate-700 px-4 py-2 text-center text-xs font-medium';
+      const errEl = document.getElementById('login-error');
+      if (errorMsg) {
+        errEl.textContent = errorMsg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    }
+
+    async function loadRunnerSession() {
+      if (!myToken) {
+        showLoginScreen();
+        return;
+      }
+      try {
+        const res = await fetch('/api/runner/' + encodeURIComponent(myToken));
+        if (res.status === 404) {
+          localStorage.removeItem('rl_my_runner_token');
+          myToken = '';
+          showLoginScreen('Dieser Teilnehmer-Link ist nicht mehr gültig. Bitte neuen Code eingeben.');
+          return;
+        }
+        if (!res.ok) throw new Error('Load error');
+        const payload = await res.json();
+        setConnOnline(true);
+        applyPayload(payload);
+        connectRunnerStream();
+      } catch (err) {
+        setConnOnline(false);
+      }
+    }
+
+    function connectRunnerStream() {
+      if (!myToken) return;
+      if (sse) {
+        try { sse.close(); } catch (e) {}
+      }
+      sse = new EventSource('/api/runner/' + encodeURIComponent(myToken) + '/events');
+      sse.addEventListener('state', (ev) => {
+        setConnOnline(true);
+        try {
+          applyPayload(JSON.parse(ev.data));
+        } catch (e) {}
+      });
+      sse.addEventListener('revoked', () => {
+        localStorage.removeItem('rl_my_runner_token');
+        myToken = '';
+        showLoginScreen('Dein Zugangscode wurde von der Rennleitung neu generiert. Bitte neu anmelden.');
+      });
+      sse.onopen = () => setConnOnline(true);
+      sse.onerror = () => setConnOnline(false);
+    }
+
+    function applyPayload(data) {
+      if (!data || !data.runner) return;
+      if (data.serverTime) {
+        serverOffsetMs = data.serverTime - Date.now();
+      }
+      runnerData = data;
+      renderMobileApp();
+    }
+
+    // ---------------- UI RENDERING ----------------
+    function switchMobileTab(tab) {
+      mobileTab = tab;
+      renderMobileApp();
+    }
+
+    function renderMobileApp() {
+      if (!runnerData) return;
+      const { runner, myLaps, leaderboard, settings } = runnerData;
+
+      document.getElementById('screen-login').classList.add('hidden');
+      document.getElementById('m-tabs').classList.remove('hidden');
+
+      document.getElementById('tab-me').className = mobileTab === 'me'
+        ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white'
+        : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+      document.getElementById('tab-board').className = mobileTab === 'board'
+        ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white'
+        : 'px-3 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+
+      document.getElementById('screen-runner').classList.toggle('hidden', mobileTab !== 'me');
+      document.getElementById('screen-board').classList.toggle('hidden', mobileTab !== 'board');
+
+      const evName = settings.eventName || 'Rundenlauf Live-Tracker';
+      document.getElementById('m-event-title').textContent = evName;
+      document.title = `${runner.name} • ${evName}`;
+
+      // Profile info
+      const bibEl = document.getElementById('r-bib');
+      if (runner.bib) {
+        bibEl.textContent = '#' + runner.bib;
+        bibEl.classList.remove('hidden');
+      } else {
+        bibEl.classList.add('hidden');
+      }
+      document.getElementById('r-name').textContent = runner.name;
+      document.getElementById('r-cat').textContent = runner.category || '';
+      document.getElementById('r-rank').textContent = runner.rank ? `${runner.rank} / ${runner.totalRunners}` : '–';
+      document.getElementById('r-code-footer').textContent = runner.accessCode || '–';
+
+      // Compute stats
+      const sorted = [...myLaps].sort((a, b) => a.timestamp - b.timestamp);
+      const count = sorted.length;
+      const lapKm = parseFloat(settings.lapDistanceKm) || 1.0;
+      const totalKm = (count * lapKm).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+      const startSec = parseHHMM(settings.startTime, '08:01');
+
+      let avgMs = null;
+      if (count > 0) {
+        const firstTs = sorted[0].timestamp;
+        const lastTs = sorted[count - 1].timestamp;
+        const firstSec = getBerlinSecSinceMidnight(firstTs);
+        const raceStartApproxTs = firstTs - ((firstSec - startSec) * 1000);
+        if (firstSec > startSec && (firstSec - startSec) < 12 * 3600) {
+          avgMs = (lastTs - raceStartApproxTs) / count;
+        } else if (count >= 2) {
+          avgMs = (lastTs - firstTs) / (count - 1);
+        }
+      }
+
+      document.getElementById('r-laps').textContent = String(count);
+      document.getElementById('r-km').textContent = `${totalKm} km`;
+      document.getElementById('r-avg').textContent = formatDuration(avgMs);
+      document.getElementById('r-last-info').textContent = count > 0
+        ? `Letzte: ${formatTimeBerlin(sorted[count - 1].timestamp)} Uhr`
+        : '';
+
+      // Render personal lap history (newest on top)
+      const histEl = document.getElementById('r-lap-history');
+      if (count === 0) {
+        histEl.innerHTML = `<div class="text-xs text-slate-400 py-5 text-center">Noch keine Runde geloggt.</div>`;
+      } else {
+        const rows = sorted.map((lap, idx) => {
+          let splitMs = null;
+          if (idx > 0) {
+            splitMs = lap.timestamp - sorted[idx - 1].timestamp;
+          } else {
+            const firstSec = getBerlinSecSinceMidnight(lap.timestamp);
+            if (firstSec > startSec && (firstSec - startSec) < 12 * 3600) {
+              splitMs = (firstSec - startSec) * 1000;
+            }
+          }
+          const srcLabel = lap.source === 'mobile' ? '📱 Handy' : (lap.source === 'admin' ? '⚙ Admin' : '🖥 VP');
+          return {
+            num: idx + 1,
+            time: formatTimeBerlin(lap.timestamp),
+            split: formatDuration(splitMs),
+            km: ((idx + 1) * lapKm).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 }),
+            srcLabel
+          };
+        }).reverse();
+
+        histEl.innerHTML = rows.map(item => `
+          <div class="flex items-center justify-between bg-slate-50 border border-slate-200/70 rounded-2xl px-3.5 py-2.5 text-xs">
+            <div class="flex items-center gap-2.5">
+              <span class="w-8 h-8 rounded-xl bg-emerald-600 text-white font-black flex items-center justify-center">
+                #${item.num}
+              </span>
+              <div>
+                <div class="font-mono font-bold text-slate-900">${item.time} Uhr</div>
+                <div class="text-[11px] text-slate-500">Rundenzeit: <span class="font-semibold text-slate-700">${item.split}</span></div>
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="font-bold text-slate-700">${item.km} km</div>
+              <div class="text-[10px] text-slate-400">${item.srcLabel}</div>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      // Render read-only leaderboard
+      const boardBody = document.getElementById('m-board-body');
+      if (!leaderboard || leaderboard.length === 0) {
+        boardBody.innerHTML = `<tr><td colspan="4" class="py-6 text-center text-slate-400">Noch keine Teilnehmer.</td></tr>`;
+      } else {
+        boardBody.innerHTML = leaderboard.map(entry => {
+          const rowCls = entry.isMe ? 'bg-emerald-50 font-bold' : '';
+          return `
+            <tr class="${rowCls}">
+              <td class="py-2.5 px-3 font-bold text-slate-700">${entry.rank}.</td>
+              <td class="py-2.5 px-3">
+                <div class="font-bold text-slate-900">
+                  ${entry.bib ? `<span class="font-mono text-[11px] text-slate-500 mr-1">#${esc(entry.bib)}</span>` : ''}${esc(entry.name)}
+                  ${entry.isMe ? `<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-600 text-white">DU</span>` : ''}
+                </div>
+                ${entry.category ? `<div class="text-[11px] text-slate-400">${esc(entry.category)}</div>` : ''}
+              </td>
+              <td class="py-2.5 px-3 text-right font-black text-sm text-emerald-700">${entry.lapCount}</td>
+              <td class="py-2.5 px-3 text-right text-slate-600">${entry.distanceKm.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2 })}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      updateClockAndButton();
+    }
+
+    function updateClockAndButton() {
+      const now = nowSynced();
+      document.getElementById('m-clock').textContent = formatTimeBerlin(now);
+
+      if (!runnerData) return;
+
+      const st = getRaceStatus(now);
+      const phaseEl = document.getElementById('m-phase-label');
+      phaseEl.textContent = st.shortLabel;
+      phaseEl.className = st.canLog ? 'text-emerald-400 font-semibold truncate' : 'text-amber-300 truncate';
+
+      const banner = document.getElementById('m-banner');
+      banner.textContent = st.bannerText;
+      banner.className = `${st.bannerClass} px-4 py-2 text-center text-xs`;
+
+      const btn = document.getElementById('btn-log-my-lap');
+      const icon = document.getElementById('btn-log-icon');
+      const main = document.getElementById('btn-log-main');
+      const sub = document.getElementById('btn-log-sub');
+
+      const sorted = [...(runnerData.myLaps || [])].sort((a, b) => a.timestamp - b.timestamp);
+      const lastTs = sorted.length > 0 ? sorted[sorted.length - 1].timestamp : 0;
+      const cooldownMs = Math.max(0, Number(runnerData.settings.cooldownSec || 10)) * 1000;
+      const inCooldown = lastTs && (now - lastTs < cooldownMs);
+      const remSec = inCooldown ? Math.ceil((cooldownMs - (now - lastTs)) / 1000) : 0;
+      const nextLapNum = sorted.length + 1;
+
+      if (isSubmittingLap) {
+        btn.disabled = true;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center shadow bg-emerald-700 text-white opacity-80 cursor-wait';
+        icon.textContent = '⏳';
+        main.textContent = 'Speichere Runde...';
+        sub.textContent = 'Bitte kurz warten';
+      } else if (!st.canLog) {
+        btn.disabled = true;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center bg-slate-100 border-2 border-slate-200 text-slate-400 cursor-not-allowed';
+        icon.textContent = '🔒';
+        main.textContent = 'Runden-Logging gesperrt';
+        sub.textContent = st.shortLabel;
+      } else if (inCooldown) {
+        btn.disabled = true;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center bg-emerald-50 border-2 border-emerald-300 text-emerald-800 cursor-not-allowed';
+        icon.textContent = '✅';
+        main.textContent = `Runde #${sorted.length} gebucht!`;
+        sub.textContent = `Doppelklick-Schutz aktiv (${remSec} Sek.)`;
+      } else {
+        btn.disabled = false;
+        btn.className = 'tap-btn w-full min-h-[124px] rounded-2xl px-6 py-5 flex flex-col items-center justify-center gap-1.5 text-center shadow-lg bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white cursor-pointer';
+        icon.textContent = '➕';
+        main.textContent = `RUNDE #${nextLapNum} LOGGEN`;
+        sub.textContent = `Tippe hier für ${runnerData.runner.name}`;
+      }
+    }
+
+    async function logMyLap() {
+      if (!myToken || isSubmittingLap) return;
+      isSubmittingLap = true;
+      updateClockAndButton();
+
+      try {
+        const res = await fetch('/api/runner/' + encodeURIComponent(myToken) + '/laps', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' }
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.error || 'Runde konnte nicht gespeichert werden.');
+        } else {
+          if (navigator.vibrate) {
+            try { navigator.vibrate(80); } catch (e) {}
+          }
+          showToast(`Runde #${data.lapNumber} gespeichert!`, `Gebucht um ${formatTimeBerlin(data.lap.timestamp)} Uhr`);
+          await loadRunnerSession();
+        }
+      } catch (err) {
+        alert('Netzwerkfehler – bitte Verbindung prüfen.');
+      } finally {
+        isSubmittingLap = false;
+        updateClockAndButton();
+      }
+    }
+
+    function showToast(title, sub) {
+      const el = document.getElementById('m-toast');
+      document.getElementById('m-toast-title').textContent = title;
+      document.getElementById('m-toast-sub').textContent = sub;
+      el.classList.remove('hidden');
+      if (toastTimeout) clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    // ---------------- INIT ----------------
+    myToken = detectInitialToken();
+    loadRunnerSession();
+    setInterval(updateClockAndButton, 1000);
+    setInterval(() => {
+      if (myToken) loadRunnerSession();
+    }, 15000);
+  </script>
+</body>
+</html>
